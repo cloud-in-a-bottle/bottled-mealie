@@ -141,12 +141,11 @@ The lists in `openhost.toml`'s `routing.public_paths` and `auth_proxy.py`'s
 
 ## Default units and foods
 
-After bootstrapping the owner, `bootstrap_admin.py` seeds Mealie's built-in
-units and foods (plus the shopping-list labels foods are grouped under) for
-`MEALIE_SEED_LOCALE` (default `en-US`: teaspoon, cup, fluid ounce, pound, …
-and ~580 common foods). Each list is only seeded while it is empty, and the
-step runs once, recorded by `.openhost-seeded` in the data dir, so clearing
-the lists later sticks. Existing deploys are seeded on their next restart.
+On first boot, right after creating the owner login, `bootstrap_admin.py`
+seeds Mealie's built-in units and foods (plus the shopping-list labels foods
+are grouped under) for `MEALIE_SEED_LOCALE` (default `en-US`: teaspoon, cup,
+fluid ounce, pound, … and ~580 common foods). Existing deploys are not
+touched; seed them from Mealie's Data Management pages if wanted.
 
 ## Resetting the owner password
 

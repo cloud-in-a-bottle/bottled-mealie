@@ -123,13 +123,6 @@ MIGRATION_MARKER_FILE = os.environ.get(
     os.path.join(os.path.dirname(CRED_FILE) or ".", ".openhost-migrated"),
 )
 
-# One-shot marker recording that the default foods/units seed has been
-# attempted, so an operator who later clears those lists isn't
-# re-seeded on restart. Not a secret.
-SEED_MARKER_FILE = os.environ.get(
-    "BOOTSTRAP_SEED_MARKER",
-    os.path.join(os.path.dirname(CRED_FILE) or ".", ".openhost-seeded"),
-)
 # Locale for Mealie's built-in seed data (mealie/repos/seed/resources).
 # en-US gives US units (teaspoon, cup, fluid ounce, pound, ...) and
 # ~580 common foods grouped under shopping-list labels.
@@ -552,53 +545,23 @@ def _enable_public_sharing(token: str) -> None:
         )
 
 
-def _count_items(token: str, path: str) -> int | None:
-    """Total items in a paginated Mealie list endpoint, or None on error."""
-    status, body, _ = _request(
-        "GET",
-        f"{path}?page=1&perPage=1",
-        {"Authorization": f"Bearer {token}", "Accept": "application/json"},
-    )
-    if status != 200:
-        log.warning("GET %s returned %d", path, status)
-        return None
-    try:
-        total = json.loads(body).get("total")
-    except (ValueError, AttributeError):
-        return None
-    return total if isinstance(total, int) else None
+def _seed_defaults(token: str) -> None:
+    """Seed Mealie's built-in units and foods for SEED_LOCALE.
 
-
-def _seed_defaults(email: str, password: str) -> None:
-    """Seed Mealie's built-in units and foods for SEED_LOCALE, once.
-
+    Called once, from the first-boot path that creates the owner login,
+    so it never runs against a database the operator has already shaped.
     A fresh Mealie has empty unit/food lists, so the ingredient parser
-    and shopping lists have nothing to match against. Mealie ships seed
+    and shopping lists have nothing to match against; Mealie ships seed
     data per locale behind POST /api/groups/seeders/{units,foods} (foods
     also creates the shopping-list labels they're grouped under).
 
-    Each list is only seeded while it is empty, so nothing the operator
-    added is touched, and the whole step is gated by SEED_MARKER_FILE so
-    a later decision to clear the lists sticks. Best-effort: failures
-    are logged and the operator can still use Data Management → Seed.
+    Best-effort: failures are logged and the operator can still seed by
+    hand from Mealie's Data Management pages.
     """
-    if os.path.exists(SEED_MARKER_FILE) or not SEED_LOCALE:
+    if not SEED_LOCALE:
         return
-    token = _wait_for_login(email, password, 60)
-    if not token:
-        log.info("seed: could not obtain token; will retry on next restart")
-        return
-
-    all_ok = True
-    for kind, list_path in (("units", "/api/units"), ("foods", "/api/foods")):
-        count = _count_items(token, list_path)
-        if count is None:
-            all_ok = False
-            continue
-        if count > 0:
-            log.info("seed: %s already has %d entries; not seeding", kind, count)
-            continue
-        payload = json.dumps({"locale": SEED_LOCALE}).encode("utf-8")
+    payload = json.dumps({"locale": SEED_LOCALE}).encode("utf-8")
+    for kind in ("units", "foods"):
         status, body, _ = _request(
             "POST",
             f"/api/groups/seeders/{kind}",
@@ -611,29 +574,15 @@ def _seed_defaults(email: str, password: str) -> None:
             timeout=120,
         )
         if status in (200, 201):
-            log.info("seed: seeded %s for locale %s", kind, SEED_LOCALE)
+            log.info("seeded default %s for locale %s", kind, SEED_LOCALE)
         else:
-            all_ok = False
             log.warning(
-                "seed: POST /api/groups/seeders/%s returned %d: %s",
+                "seeding %s: POST /api/groups/seeders/%s returned %d: %s",
+                kind,
                 kind,
                 status,
                 body[:300].decode("utf-8", errors="replace"),
             )
-
-    # Retry on the next restart if something failed transiently;
-    # otherwise record that the seed has run.
-    if not all_ok:
-        return
-    try:
-        with open(SEED_MARKER_FILE, "w", encoding="utf-8") as fh:
-            fh.write(
-                "# Sentinel written by bootstrap_admin.py: default units/foods\n"
-                "# have been seeded. Delete to re-run (only empty lists are seeded).\n"
-                "# NOT a secret.\n"
-            )
-    except OSError as exc:
-        log.warning("could not write seed marker %s: %s", SEED_MARKER_FILE, exc)
 
 
 def _generate_password() -> str:
@@ -821,7 +770,6 @@ def main() -> int:
                 # Migrate deploys bootstrapped by an older revision that
                 # left the seeded email / private group in place.
                 _migrate_existing_deploy(persisted_email, persisted_pw)
-                _seed_defaults(persisted_email, persisted_pw)
                 return 0
             time.sleep(5)
         log.warning(
@@ -967,8 +915,9 @@ def main() -> int:
         new_email,
         CRED_FILE,
     )
-    # After persisting credentials, so seeding never delays auto-login.
-    _seed_defaults(new_email, new_password)
+    # Part of first boot, but after persisting credentials so seeding
+    # never delays the owner's auto-login.
+    _seed_defaults(token)
     return 0
 
 
