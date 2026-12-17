@@ -143,9 +143,9 @@ The lists in `openhost.toml`'s `routing.public_paths` and `auth_proxy.py`'s
 
 On first boot, right after creating the owner login, `bootstrap_admin.py`
 seeds Mealie's built-in units and foods (plus the shopping-list labels foods
-are grouped under) for `MEALIE_SEED_LOCALE` (default `en-US`: teaspoon, cup,
-fluid ounce, pound, … and ~580 common foods). Existing deploys are not
-touched; seed them from Mealie's Data Management pages if wanted.
+are grouped under) for `en-US`: teaspoon, cup, fluid ounce, pound, … and
+~580 common foods. Existing deploys are not touched; seed them from Mealie's
+Data Management pages if wanted.
 
 ## Resetting the owner password
 

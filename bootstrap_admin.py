@@ -123,10 +123,10 @@ MIGRATION_MARKER_FILE = os.environ.get(
     os.path.join(os.path.dirname(CRED_FILE) or ".", ".openhost-migrated"),
 )
 
-# Locale for Mealie's built-in seed data (mealie/repos/seed/resources).
-# en-US gives US units (teaspoon, cup, fluid ounce, pound, ...) and
-# ~580 common foods grouped under shopping-list labels.
-SEED_LOCALE = os.environ.get("MEALIE_SEED_LOCALE", "en-US").strip()
+# Locale for Mealie's built-in seed data (mealie/repos/seed/resources):
+# US units (teaspoon, cup, fluid ounce, pound, ...) and ~580 common
+# foods grouped under shopping-list labels.
+SEED_LOCALE = "en-US"
 
 # Mealie's seeded admin (see mealie/repos/seed/init_users.py and
 # mealie/core/settings/settings.py:_DEFAULT_EMAIL/_DEFAULT_PASSWORD).
@@ -558,8 +558,6 @@ def _seed_defaults(token: str) -> None:
     Best-effort: failures are logged and the operator can still seed by
     hand from Mealie's Data Management pages.
     """
-    if not SEED_LOCALE:
-        return
     payload = json.dumps({"locale": SEED_LOCALE}).encode("utf-8")
     for kind in ("units", "foods"):
         status, body, _ = _request(
