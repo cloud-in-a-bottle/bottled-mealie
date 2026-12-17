@@ -84,8 +84,14 @@ enable).
 | Anonymous, public path     | Forwarded to Mealie unchanged (anonymous read).   |
 | Anonymous, non-public path | Cloud in a Bottle router 302's to `/login` on parent zone. |
 | Owner, has cookie          | Forwarded unchanged.                              |
-| Owner, no cookie, HTML     | Auto-login mints `mealie.access_token` cookie.    |
+| Owner, no cookie, HTML     | Auto-login mints `mealie.access_token` cookie (also on the public `/g/` and `/explore/` pages). |
 | Owner, no cookie, API/docs | Forwarded; mobile apps use Bearer tokens.         |
+
+On first boot the owner's browser can reach the app a moment before
+`bootstrap_admin.py` has written the credentials; an owner navigation waits
+up to 30s (`AUTH_PROXY_CRED_WAIT_SECONDS`) for them rather than showing a
+logged-out page. The wait only applies in the first few minutes after the
+proxy starts, while bootstrap can still be running.
 
 The auth-proxy explicitly excludes `/api/`, `/docs`, `/redoc`, and `/openapi`
 paths from the auto-login bounce — even when the request includes
@@ -98,7 +104,9 @@ The auth-proxy ALWAYS strips client-supplied `X-OpenHost-Is-Owner` and
 ## Public paths
 
 The following path prefixes are allowed through the Cloud in a Bottle router without
-zone_auth, and the auth-proxy does NOT auto-login on them:
+zone_auth. The auth-proxy does NOT auto-login on them, except for owner HTML
+navigations to `/g/` and `/explore/` pages (a logged-out Mealie SPA parks the
+owner on `/g/<group>`, so skipping those would strand them logged out):
 
 - `/g/` — group-scoped pages: public recipes (`/g/<group>/r/<slug>` when
   `recipe.settings.public` is set), share-token pages
@@ -130,6 +138,15 @@ The lists in `openhost.toml`'s `routing.public_paths` and `auth_proxy.py`'s
 | `README.md`           | This file                                               |
 
 `cloudinabottle.toml` sets `prebuilt_image`, so Cloud in a Bottle pulls our signed prebuilt image (built by CI from each release tag) instead of building the Dockerfile. To fork and modify this app, comment out `prebuilt_image` so your instance builds from source.
+
+## Default units and foods
+
+After bootstrapping the owner, `bootstrap_admin.py` seeds Mealie's built-in
+units and foods (plus the shopping-list labels foods are grouped under) for
+`MEALIE_SEED_LOCALE` (default `en-US`: teaspoon, cup, fluid ounce, pound, …
+and ~580 common foods). Each list is only seeded while it is empty, and the
+step runs once, recorded by `.openhost-seeded` in the data dir, so clearing
+the lists later sticks. Existing deploys are seeded on their next restart.
 
 ## Resetting the owner password
 

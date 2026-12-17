@@ -98,3 +98,38 @@ def test_anonymous_can_read_a_public_recipe(stack: OpenhostStack, owner_token: s
 
     page = requests.get(f"{stack.url}/g/{group_slug}/r/{recipe_slug}", headers=HTML, allow_redirects=False, timeout=30)
     assert page.status_code == 200, f"anonymous public recipe page: {page.status_code} {page.text[:300]}"
+
+
+def test_owner_is_auto_logged_in_on_public_group_pages(stack: OpenhostStack, owner_token: str) -> None:
+    # A logged-out Mealie SPA parks the owner on /g/<group>, a public path; reloading there must still log them in.
+    group_slug = _api(stack, owner_token).get(f"{stack.url}/api/groups/self", timeout=30).json()["slug"]
+    page = _get(stack.owner_session, f"{stack.url}/g/{group_slug}", headers=HTML, allow_redirects=False)
+    assert page is not None and page.status_code == 302, _context(stack, page)
+    assert SESSION_COOKIE in SimpleCookie(page.headers.get("Set-Cookie", "")), _context(stack, page)
+    assert page.headers["Location"] == f"/g/{group_slug}"
+
+
+def test_anonymous_cannot_forge_the_owner_header_on_public_pages(stack: OpenhostStack, owner_token: str) -> None:
+    group_slug = _api(stack, owner_token).get(f"{stack.url}/api/groups/self", timeout=30).json()["slug"]
+    page = requests.get(
+        f"{stack.url}/g/{group_slug}",
+        headers={**HTML, "X-OpenHost-Is-Owner": "true"},
+        allow_redirects=False,
+        timeout=30,
+    )
+    assert SESSION_COOKIE not in page.headers.get("Set-Cookie", ""), f"anonymous visitor got a session: {page.headers}"
+
+
+def test_default_us_units_and_foods_are_seeded(stack: OpenhostStack, owner_token: str) -> None:
+    owner = _api(stack, owner_token)
+    deadline = time.monotonic() + BOOTSTRAP_DEADLINE_SECONDS
+    while True:
+        units = owner.get(f"{stack.url}/api/units?page=1&perPage=-1", timeout=30).json()["items"]
+        foods = owner.get(f"{stack.url}/api/foods?page=1&perPage=1", timeout=30).json()["total"]
+        if (units and foods) or time.monotonic() > deadline:
+            break
+        time.sleep(3)
+    names = {u["name"] for u in units}
+    assert {"cup", "tablespoon", "teaspoon", "pound", "ounce"} <= names, f"US units not seeded: {sorted(names)}"
+    assert foods > 100, f"foods not seeded: total={foods}\n{stack.app_logs()[-3000:]}"
+
