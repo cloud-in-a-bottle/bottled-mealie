@@ -39,12 +39,22 @@ Auth model summary:
                                        routed through unauthenticated.
   * Owner, has mealie cookie         → forward unchanged.
   * Owner, no cookie, HTML nav,
-    not on a public path             → mint a JWT via /api/auth/token
+    not on an asset/API path         → mint a JWT via /api/auth/token
                                        with persisted credentials,
-                                       redirect with Set-Cookie.
-  * Owner, no cookie, public path    → forward unchanged. Anonymous
-                                       readers of the same page get
-                                       the same view as the owner does.
+                                       redirect with Set-Cookie. This
+                                       includes the public /g/ and
+                                       /explore/ pages: a logged-out
+                                       Mealie SPA parks the owner on
+                                       /g/<group>, so skipping those
+                                       would strand them logged out.
+                                       If bootstrap hasn't written the
+                                       credentials yet (first boot) we
+                                       wait for them briefly.
+  * Owner, no cookie, asset path     → forward unchanged.
+  * Anonymous, public page           → forward unchanged. The router
+                                       only stamps the owner header on
+                                       a verified owner session and
+                                       strips client-sent copies.
   * /api/                            → forward unchanged. Mobile and
                                        integration clients use Bearer
                                        tokens.
@@ -67,6 +77,7 @@ import re
 import selectors
 import socket
 import sys
+import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import AbstractSet, Iterable
@@ -161,6 +172,30 @@ PUBLIC_PATH_PREFIXES = (
     "/manifest.webmanifest",
     "/_healthz",
 )
+
+# Public pages where an owner without a Mealie session still gets
+# auto-logged in (see the auth model in the module docstring). Assets
+# and the API stay pass-through.
+OWNER_AUTO_LOGIN_PUBLIC_PREFIXES = ("/g/", "/explore/")
+
+# On first boot mealie comes up (and the owner's browser, which the
+# router's "app starting" page has been polling, loads the SPA) a moment
+# before bootstrap_admin.py has persisted the owner credentials. Rather
+# than serve a logged-out page, an owner navigation waits up to this
+# long for the credentials file to appear.
+CRED_WAIT_SECONDS = float(os.environ.get("AUTH_PROXY_CRED_WAIT_SECONDS", "30"))
+CRED_POLL_SECONDS = 0.5
+# Only wait while bootstrap could still be running (it gives up after
+# 300s); past that a missing file means bootstrap failed, and waiting
+# would just add CRED_WAIT_SECONDS to every owner navigation.
+CRED_WAIT_WINDOW_SECONDS = 360
+PROXY_STARTED_AT = time.monotonic()
+
+# Listen backlog. socketserver's default is 5, and every proxied
+# response is Connection: close, so a cold SPA load (~230 parallel
+# asset requests) overflowed it: the kernel dropped SYNs and clients
+# retried after 1s, 3s, 7s... turning a ~0.5s load into 5s+.
+LISTEN_BACKLOG = 1024
 
 CLIENT_READ_TIMEOUT_SECONDS = 60
 
@@ -416,15 +451,17 @@ class AuthProxyHandler(BaseHTTPRequestHandler):
         is_doc_path = path_only.startswith(("/docs", "/redoc", "/openapi"))
 
         # Owner-bounce: only on top-level HTML navigations that aren't
-        # already on a public-share / API / docs path. Public paths are
-        # served the same content to anonymous and owner visitors.
+        # on an API / docs / static-asset path. The public /g/ and
+        # /explore/ pages are included: the owner should be logged in
+        # there too (anonymous visitors never carry the owner header).
+        is_public_page = path_only.startswith(OWNER_AUTO_LOGIN_PUBLIC_PREFIXES)
         if (
             is_owner
             and not has_session
             and is_html_navigation
             and not is_api_path
             and not is_doc_path
-            and not self._is_public_path()
+            and (is_public_page or not self._is_public_path())
         ):
             if self._maybe_auto_login():
                 return
@@ -615,6 +652,14 @@ class AuthProxyHandler(BaseHTTPRequestHandler):
 
     def _maybe_auto_login(self) -> bool:
         username, password = _read_credentials(self.cred_file)
+        now = time.monotonic()
+        in_bootstrap_window = now - PROXY_STARTED_AT < CRED_WAIT_WINDOW_SECONDS
+        deadline = now + (CRED_WAIT_SECONDS if in_bootstrap_window else 0)
+        if (not username or not password) and in_bootstrap_window:
+            log.info("auto-login: waiting up to %.0fs for bootstrap credentials", CRED_WAIT_SECONDS)
+        while (not username or not password) and time.monotonic() < deadline:
+            time.sleep(CRED_POLL_SECONDS)
+            username, password = _read_credentials(self.cred_file)
         if not username or not password:
             log.info(
                 "auto-login skipped: credentials file missing or unreadable at %s "
@@ -799,6 +844,7 @@ class IPv4ThreadingServer(ThreadingHTTPServer):
     address_family = socket.AF_INET
     allow_reuse_address = True
     daemon_threads = True
+    request_queue_size = LISTEN_BACKLOG
 
 
 def _port_from_env(name: str, default: int) -> int:

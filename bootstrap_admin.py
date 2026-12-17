@@ -123,6 +123,11 @@ MIGRATION_MARKER_FILE = os.environ.get(
     os.path.join(os.path.dirname(CRED_FILE) or ".", ".openhost-migrated"),
 )
 
+# Locale for Mealie's built-in seed data (mealie/repos/seed/resources):
+# US units (teaspoon, cup, fluid ounce, pound, ...) and ~580 common
+# foods grouped under shopping-list labels.
+SEED_LOCALE = "en-US"
+
 # Mealie's seeded admin (see mealie/repos/seed/init_users.py and
 # mealie/core/settings/settings.py:_DEFAULT_EMAIL/_DEFAULT_PASSWORD).
 # These are private settings (underscore-prefixed in pydantic) and
@@ -540,6 +545,44 @@ def _enable_public_sharing(token: str) -> None:
         )
 
 
+def _seed_defaults(token: str) -> None:
+    """Seed Mealie's built-in units and foods for SEED_LOCALE.
+
+    Called once, from the first-boot path that creates the owner login,
+    so it never runs against a database the operator has already shaped.
+    A fresh Mealie has empty unit/food lists, so the ingredient parser
+    and shopping lists have nothing to match against; Mealie ships seed
+    data per locale behind POST /api/groups/seeders/{units,foods} (foods
+    also creates the shopping-list labels they're grouped under).
+
+    Best-effort: failures are logged and the operator can still seed by
+    hand from Mealie's Data Management pages.
+    """
+    payload = json.dumps({"locale": SEED_LOCALE}).encode("utf-8")
+    for kind in ("units", "foods"):
+        status, body, _ = _request(
+            "POST",
+            f"/api/groups/seeders/{kind}",
+            {
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json",
+                "Content-Length": str(len(payload)),
+            },
+            payload,
+            timeout=120,
+        )
+        if status in (200, 201):
+            log.info("seeded default %s for locale %s", kind, SEED_LOCALE)
+        else:
+            log.warning(
+                "seeding %s: POST /api/groups/seeders/%s returned %d: %s",
+                kind,
+                kind,
+                status,
+                body[:300].decode("utf-8", errors="replace"),
+            )
+
+
 def _generate_password() -> str:
     alphabet = string.ascii_letters + string.digits
     return "".join(secrets.choice(alphabet) for _ in range(32))
@@ -870,6 +913,9 @@ def main() -> int:
         new_email,
         CRED_FILE,
     )
+    # Part of first boot, but after persisting credentials so seeding
+    # never delays the owner's auto-login.
+    _seed_defaults(token)
     return 0
 
 
