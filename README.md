@@ -41,10 +41,3 @@ so be careful about giving other apps full access to all app data.
 That happens if you change the admin password inside Mealie. Put the new
 password into `admin-credentials.txt` (the `MEALIE_PASSWORD='…'` line) and
 reload the page.
-
-## Forking
-
-The app installs a signed prebuilt image built by this repo's CI. To run your
-own changes, comment out `prebuilt_image` in `cloudinabottle.toml` so your
-instance builds the `Dockerfile` instead. Implementation notes live in the
-comments of `auth_proxy.py`, `bootstrap_admin.py` and `start.sh`.
